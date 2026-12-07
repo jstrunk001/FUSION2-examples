@@ -92,11 +92,11 @@ nms_tools = c(
 #  - a figure belongs to a feature when its label starts with the
 #    feature's figure prefix
 dt_features = data.table::data.table(
-    feature    = c("gridmetrics_surface", "gridmetrics_batch", "pipeline_chain")
-  , tool       = c("gridmetrics", "gridmetrics", "pipeline")
-  , step       = c(17L, 18L, 19L)
-  , fig_prefix = c("fig-gridmetrics-surface", "fig-gridmetrics-batch", "fig-pipeline-chain")
-  , what       = c("`gridmetrics` on a surface raster", "`gridmetrics` batch mode", "the `pipeline` chain `canopymodel,canopymaxima,treeseg`")
+    feature    = c("gridmetrics_surface", "gridmetrics_batch", "pipeline_chain", "gridmetrics_speed")
+  , tool       = c("gridmetrics", "gridmetrics", "pipeline", "gridmetrics")
+  , step       = c(17L, 18L, 19L, 21L)
+  , fig_prefix = c("fig-gridmetrics-surface", "fig-gridmetrics-batch", "fig-pipeline-chain", "fig-gridmetrics-speed")
+  , what       = c("`gridmetrics` on a surface raster", "`gridmetrics` batch mode", "the `pipeline` chain `canopymodel,canopymaxima,treeseg`", "`gridmetrics` threads, part of the ground model, and compressed rasters")
   )
 ```
 

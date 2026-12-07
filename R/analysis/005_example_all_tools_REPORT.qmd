@@ -45,7 +45,9 @@ that same run. To review an older run, set both parameters, for example:
 Sections 1-15 cover one FUSION2 tool each, in the order 005 ran them.
 Sections 16-18 cover three further ways of running the tools: `gridmetrics`
 on a surface raster, `gridmetrics` batch mode, and a `pipeline` chain that
-feeds one canopy model to two stages. A section has four parts:
+feeds one canopy model to two stages. Section 19 shows three ways
+`gridmetrics` runs faster on surface rasters: several threads, reading only
+part of the ground model, and compressed GeoTIFFs. A section has four parts:
 
 1. **Tool and options** -- the command 005 ran, with file paths shortened.
 2. **What success looks like** -- what to look for in the figure if the
@@ -296,6 +298,7 @@ nms_needed = c(
   , "pipeline_chain_t4/canopymodel_merged.tif", "pipeline_chain_t4/treeseg_merged.tif", "pipeline_chain_t4/canopymaxima_all.csv"
   , "pipeline_chain_t4/treeseg_table_all.csv", "pipeline_chain_t4/_processing/pipeline_state.csv"
   , "pipeline_chain_t1/canopymaxima_all.csv", "pipeline_chain_t1/treeseg_table_all.csv"
+  , "gridmetrics_speed/ground_window.csv", "gridmetrics_speed/naip3d_dsm_storage.csv", "gridmetrics_speed/lerc_band_changes.csv"
   )
 nms_missing = nms_needed[!file.exists(file.path(dir_run, nms_needed))]
 if(length(nms_missing)) stop("Run folder is missing outputs: ", paste(nms_missing, collapse = ", "))
@@ -1665,6 +1668,101 @@ fn_map(fn_df_raster(r_chain_chm), sprintf("Stitched canopy, %d tree tops", nrow(
   ggplot2::geom_point(data = dt_chain_tops, ggplot2::aes(x = x, y = y), inherit.aes = FALSE, shape = 21, fill = col_aqua, colour = "white", size = 1.6, stroke = 0.5) +
   ggplot2::geom_vline(xintercept = x_seams_chain, linetype = "dashed", linewidth = 0.4) +
   ggplot2::geom_hline(yintercept = y_seams_chain, linetype = "dashed", linewidth = 0.4)
+```
+
+# 19. `gridmetrics` faster on surface rasters: threads, part of the ground model, and compressed rasters
+
+**Tool and options.**
+`gridmetrics naip3d_dsm.tif usgs_lidar_dtm.tif /cellsize:20 /minht:2 /threads:1`, then `/threads:16`;
+the same on `naip3d_dsm_block.tif`, a 200 x 200 m block of the surface;
+and the same on `naip3d_dsm_zstd.tif` and `naip3d_dsm_lerc.tif`, compressed copies of the surface.
+
+Each run is compared with section 16's NAIP3D run, which used the default
+of 4 threads. The thread count and the part of the ground model read must
+not change any value. A lossless ZSTD copy must not either. The LERC copy
+allows each pixel to move by up to 1 cm, which changes some metrics.
+
+**What success looks like.**
+
+- The runs at 1 and 16 threads, the block, and the ZSTD copy match
+  section 16 in every band, so the checks report no changed values.
+- `gridmetrics` reads only a small block of the ground model around the
+  200 x 200 m block of the surface, not the whole ground raster.
+- The LERC copy is about half the size of the ZSTD copy, but most height
+  bands change. Percentiles move by up to tens of centimetres. `elev_mode`
+  moves by metres in some cells, and the above-mode cover bands by tens of
+  percentage points: a pixel moved by under 1 cm can change which 0.5 m
+  height bin holds the most pixels.
+
+**Automated checks.** `r fn_check_line("gridmetrics", steps = 21)`
+
+```{r}
+#| label: tbl-gridmetrics-speed-checks
+#| tbl-cap: "gridmetrics threads, part of the ground model, and compressed rasters: automated checks recorded by 005."
+#| echo: false
+
+fn_checks("gridmetrics", steps = 21)
+```
+
+```{r}
+#| label: fig-gridmetrics-speed-window
+#| fig-cap: "gridmetrics reads only part of the ground model: the USGS lidar ground model, with the 200 x 200 m block of the surface (orange) and the ground cells gridmetrics read for it (aqua, dashed)."
+#| fig-height: 5.5
+
+#1. read the ground model and the two rectangles 005 saved
+dir_gm_speed = file.path(dir_run, "gridmetrics_speed")
+path_dtm_site = file.path("data", "raw", "lidar_dtm_examples", "site_grays_harbor", "usgs_lidar_dtm.tif")
+r_dtm_site = terra::rast(path_dtm_site)
+dt_ground_window = data.table::fread(file.path(dir_gm_speed, "ground_window.csv"))
+
+#2. place everything in metres from the ground model's lower-left corner
+x0_dtm = terra::xmin(r_dtm_site)
+y0_dtm = terra::ymin(r_dtm_site)
+dt_ground_window[ , `:=`(xmin = xmin - x0_dtm, xmax = xmax - x0_dtm, ymin = ymin - y0_dtm, ymax = ymax - y0_dtm)]
+dt_block_rect = dt_ground_window[what == "surface block"]
+dt_window_rect = dt_ground_window[what == "ground cells read"]
+
+#3. map the ground model with both rectangles
+fn_map(fn_df_raster(r_dtm_site, 1, x0_dtm, y0_dtm), "Ground model and the part read for the block", "elevation (m)") +
+  ggplot2::geom_rect(data = dt_window_rect, ggplot2::aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax), inherit.aes = FALSE, fill = NA, colour = col_aqua, linetype = "dashed", linewidth = 0.9) +
+  ggplot2::geom_rect(data = dt_block_rect, ggplot2::aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax), inherit.aes = FALSE, fill = NA, colour = col_orange, linewidth = 0.9) +
+  ggplot2::labs(x = "metres east of corner", y = "metres north of corner")
+```
+
+```{r}
+#| label: fig-gridmetrics-speed-lerc
+#| fig-cap: "Compressed copies of the NAIP3D surface: file size of each copy (left), and for the lossy LERC copy (1 cm error per pixel), the number of the 625 cells whose value changed in eight selected bands, labelled with the largest change in that band (right). The ZSTD copy changed no value."
+#| fig-height: 5.5
+
+#1. read the file sizes and the LERC band changes 005 saved
+dt_storage = data.table::fread(file.path(dir_gm_speed, "naip3d_dsm_storage.csv"))
+dt_lerc_changes = data.table::fread(file.path(dir_gm_speed, "lerc_band_changes.csv"))
+
+#2. file size per copy, in the order written
+dt_storage[ , storage := factor(storage, levels = rev(storage))]
+p_storage = ggplot2::ggplot(dt_storage, ggplot2::aes(x = file_mb, y = storage)) +
+  ggplot2::geom_col(fill = col_blue, width = 0.6) +
+  ggplot2::geom_text(ggplot2::aes(label = sprintf("%.2f MB", file_mb)), hjust = -0.1, size = 3.2, colour = "#333333") +
+  ggplot2::scale_x_continuous(limits = c(0, NA), expand = ggplot2::expansion(mult = c(0, 0.5))) +
+  ggplot2::labs(title = "File size", x = "MB", y = NULL) +
+  fn_theme()
+
+#3. eight bands that show the range of effects, labelled with the largest
+#   change: heights in metres, cover in percentage points
+nms_lerc_bands = c("elev_mean", "elev_p50", "elev_p95", "elev_max", "elev_mode", "canopy_cover", "allabovemean", "allabovemode")
+dt_lerc_top = dt_lerc_changes[band %in% nms_lerc_bands][order(-n_cells_changed)]
+dt_lerc_top[ , change_unit := data.table::fifelse(startsWith(band, "elev_"), "m", "% points")]
+dt_lerc_top[ , change_label := paste("up to", signif(max_change, 2), change_unit)]
+dt_lerc_top[ , band := factor(band, levels = rev(band))]
+p_lerc = ggplot2::ggplot(dt_lerc_top, ggplot2::aes(x = n_cells_changed, y = band)) +
+  ggplot2::geom_col(fill = col_orange, width = 0.6) +
+  ggplot2::geom_text(ggplot2::aes(label = change_label), hjust = -0.08, size = 3, colour = "#333333") +
+  ggplot2::scale_x_continuous(limits = c(0, 625), breaks = c(0, 200, 400, 600), expand = ggplot2::expansion(mult = c(0, 0.55))) +
+  ggplot2::labs(title = "LERC copy: cells changed", x = "cells changed (of 625)", y = NULL) +
+  fn_theme()
+
+#4. side by side
+patchwork::wrap_plots(p_storage, p_lerc, ncol = 2, widths = c(1, 1.4))
 ```
 
 ```{=html}

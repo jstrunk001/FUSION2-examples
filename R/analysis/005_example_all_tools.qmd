@@ -350,7 +350,13 @@ Step 20 reruns `filterdata`, `clipdata`, `canopymodel`, `cloudmetrics`, and
 shift) and with `/zmult_ground` and `/zshift_ground` (a ground DEM in
 meters), and compares each result with its feet counterpart.
 
-Step 21 gathers every check into one table.
+Step 21 reruns Step 17's NAIP3D surface to show three ways `gridmetrics`
+runs faster on surface rasters without changing its results: several
+threads on one raster (`/threads`), reading only the part of the ground
+model under the input, and reading compressed GeoTIFFs (ZSTD, and the
+lossy LERC, which does change results).
+
+Step 22 gathers every check into one table.
 
 `gridmetrics`' SQLite table output is covered by 001, and `pipeline`'s
 other stage chains by 003 and 004.
@@ -1375,13 +1381,16 @@ fn_check_surface_run = function(label, path_surface, path_tif, path_table, r_gro
   }
 
 #6. check both runs
-#  - the NAIP3D run's heights depend on the ground model, sampled by both
-#    gridmetrics and terra; 0.01 m allows for rounding between the two
-#    bilinear samplers. The canopy height model's heights are read
-#    straight from the file, so they must match to float precision
+#  - gridmetrics sets each height to the middle of its 2 cm step before
+#    computing the height statistics (height rounding; /zexact turns it
+#    off), which moves a height by up to 1 cm. The canopy height model's
+#    heights are read straight from the file, so they must match within
+#    that 1 cm plus float precision. The NAIP3D run's heights also depend
+#    on the ground model, sampled by both gridmetrics and terra; another
+#    0.01 m allows for rounding between the two bilinear samplers
 r_dtm_gh = terra::rast(path_dtm_gh)
-dt_cmp_dsm = fn_check_surface_run("DSM raster", path_dsm, file.path(dir_gm_dsm, "naip3d_dsm_gridmetrics.tif"), path_gm_dsm_table, r_ground = r_dtm_gh, tol = 0.01)
-dt_cmp_chm = fn_check_surface_run("CHM raster", path_chm_meta, file.path(dir_gm_dsm, "meta_chm_gridmetrics.tif"), path_gm_chm_table, tol = 0.001)
+dt_cmp_dsm = fn_check_surface_run("DSM raster", path_dsm, file.path(dir_gm_dsm, "naip3d_dsm_gridmetrics.tif"), path_gm_dsm_table, r_ground = r_dtm_gh, tol = 0.0201)
+dt_cmp_chm = fn_check_surface_run("CHM raster", path_chm_meta, file.path(dir_gm_dsm, "meta_chm_gridmetrics.tif"), path_gm_chm_table, tol = 0.0101)
 
 #7. check the /profile timing table
 #  - every section is listed, and the sections add up to the total (each
@@ -1653,6 +1662,9 @@ and `/zshift_ground` do the same for a `/ground` raster that is in
 different units than the points, before the ground is subtracted. A
 meters version of the ground DEM is built in R and used to show that a
 ground raster in meters gives the same feet heights as the original.
+`gridmetrics` also takes `/zunits:m`: it rounds heights to 2 cm steps in
+meters or 1/16 ft steps in feet, reading the unit from the coordinate
+system, which is in feet here.
 
 Each run below is compared with the feet result from an earlier step, so
 agreement means the conversion was applied once, to the right values, and
@@ -1788,6 +1800,10 @@ if(fn_check_file(20, "cloudmetrics", path_cm_tile_gm, "/zmult_ground /zmult metr
   }
 
 #9. gridmetrics: the Step 10 grid in meters
+#  - gridmetrics rounds each height to the middle of a 2 cm step (meters)
+#    or 1/16 ft step (feet), taking the unit from the coordinate system,
+#    which is in feet here; /zunits:m says the heights are meters after
+#    /zmult, so they are rounded to 2 cm steps
 dir_gm_m = file.path(dir_z, "gridmetrics_meters")
 dir.create(dir_gm_m, showWarnings = FALSE)
 fn_run_tool(20, "gridmetrics", c(
@@ -1797,23 +1813,325 @@ fn_run_tool(20, "gridmetrics", c(
   , paste0("/outdir:", dir_gm_m)
   , paste0("/minht:", 2 * ft_to_m)
   , paste0("/zmult:", ft_to_m)
-  ), "gridmetrics /zmult")
+  , "/zunits:m"
+  ), "gridmetrics /zmult /zunits:m")
 path_gm_tif_m = list.files(dir_gm_m, pattern = "_gridmetrics\\.tif$", full.names = TRUE)[1]
 if(fn_check_file(20, "gridmetrics", if(is.na(path_gm_tif_m)) file.path(dir_gm_m, "missing_gridmetrics.tif") else path_gm_tif_m, "/zmult metrics raster")) {
   r_gm_m = terra::rast(path_gm_tif_m)
   v_gm_max_m = terra::values(r_gm_m[["elev_max"]])[ , 1]
   same_grid = terra::ncell(r_gm_m) == terra::ncell(r_gm)
   fn_check(20, "gridmetrics", "/zmult: same grid as the feet run", same_grid, terra::ncell(r_gm_m), terra::ncell(r_gm))
+  #  - the feet run's heights moved by up to 1/32 ft (0.0095 m) and the
+  #    meters run's by up to 0.01 m, so the two can differ by 0.0195 m
   if(same_grid) {
     diff_gm_max = max(abs(v_gm_max_m - v_gm_max * ft_to_m), na.rm = TRUE)
-    fn_check(20, "gridmetrics", "/zmult: elev_max in every cell is the feet value * 0.3048 (within 0.01 m)", diff_gm_max < 0.01, round(diff_gm_max, 5), "< 0.01 m")
+    fn_check(20, "gridmetrics", "/zmult /zunits:m: elev_max in every cell is the feet value * 0.3048 (within the two rounding steps, 0.0196 m)", diff_gm_max < 0.0196, round(diff_gm_max, 5), "< 0.0196 m")
     }
   }
 ```
 
-# Step 21: Gather every check into one table
+# Step 21: Run `gridmetrics` faster on surface rasters: threads, part of the ground model, and compressed rasters
 
-This step collects every check from Steps 1-20, prints the failures, and
+Three features make `gridmetrics` faster on surface rasters, and two of
+them must leave every output value unchanged. This step reruns Step 17's
+NAIP3D surface with its USGS ground model and compares every band with
+the Step 17 run, which used the default of 4 threads.
+
+- **Threads.** For one raster, `/threads` sets how many threads share the
+  raster's pixels. The runs at 1 and 16 threads must match Step 17 in
+  every band and every table value.
+- **Part of the ground model.** `gridmetrics` reads only the block of the
+  ground raster under the input, plus one output cell and two ground cells
+  on every side, and prints the block's size. A 200 x 200 m block of the
+  surface, cut so its 20 m cells line up with Step 17's, must report the
+  block the rule predicts, and its metrics must equal Step 17's in the
+  same cells.
+- **Compressed GeoTIFFs.** FUSION2 reads GeoTIFFs compressed with ZSTD and
+  LERC. A lossless ZSTD copy of the surface must give Step 17's results
+  exactly. A LERC copy that allows 1 cm of error per pixel is about a third
+  the size of the original, but it changes the heights the metrics are
+  computed from; the step records which bands change and by how much.
+
+Each check is recorded in the check log and reported in Step 22; a failed
+check does not stop the script.
+
+```{r, step-21-gridmetrics-speed, eval=T}
+
+    # 1. set the folder for this step and read the Step 17 run as the reference
+
+        # A. make the folder for this step's runs
+        dir_gm_speed = file.path(dir_run, "gridmetrics_speed")
+        dir.create(dir_gm_speed, showWarnings = FALSE)
+
+        # B. read the Step 17 NAIP3D raster and table (default 4 threads)
+        path_gm_dsm_tif = file.path(dir_gm_dsm, "naip3d_dsm_gridmetrics.tif")
+        rast_gm_dsm_reference = terra::rast(path_gm_dsm_tif)
+        dt_gm_dsm_reference = data.table::fread(path_gm_dsm_table)
+
+    # 2. define the helpers that run gridmetrics and compare two runs
+
+        # A. a helper that runs gridmetrics on a surface raster with the
+        #    Step 17 ground model and options, in its own folder
+        fn_run_gm_surface = function(
+            path_surface
+            , run_name
+            , run_label
+            , extra_args = character(0)
+        ){
+
+            # make the run's folder
+            dir_speed_run = file.path(dir_gm_speed, run_name)
+            dir.create(dir_speed_run, showWarnings = FALSE)
+
+            # set the table path and the command's options
+            path_speed_table = file.path(dir_speed_run, paste0(run_name, "_table.csv"))
+            args_speed_run = c(
+                path_surface
+                , path_dtm_gh
+                , paste0("/cellsize:", cellsize_dsm)
+                , paste0("/minht:", minht_dsm)
+                , paste0("/outdir:", dir_speed_run)
+                , paste0("/output-table:", path_speed_table)
+                , extra_args
+            )
+
+            # run the tool
+            result_speed_run = fn_run_tool(21, "gridmetrics", args_speed_run, run_label)
+
+            # name the raster gridmetrics writes, after the input file
+            name_surface = tools::file_path_sans_ext(basename(path_surface))
+            path_speed_tif = file.path(dir_speed_run, paste0(name_surface, "_gridmetrics.tif"))
+
+            list(
+                console = result_speed_run$console
+                , path_tif = path_speed_tif
+                , path_table = path_speed_table
+            )
+        }
+
+        # B. a helper that counts, per band, the cells whose value differs
+        #    between two metric rasters of the same grid, and the largest
+        #    difference; a value missing in only one of them counts as a change
+        fn_band_changes = function(rast_run, rast_reference){
+
+            # read both rasters' values, one column per band
+            values_run = terra::values(rast_run)
+            values_reference = terra::values(rast_reference)
+
+            # mark the values that differ
+            is_missing_run = is.na(values_run)
+            is_missing_reference = is.na(values_reference)
+            is_value_changed = !is_missing_run & !is_missing_reference & values_run != values_reference
+            is_cell_changed = is_value_changed | xor(is_missing_run, is_missing_reference)
+
+            # largest absolute difference per band, where both have a value
+            abs_difference = abs(values_run - values_reference)
+            abs_difference[is.na(abs_difference)] = 0
+
+            data.table::data.table(
+                band = names(rast_reference)
+                , n_cells_changed = colSums(is_cell_changed)
+                , max_change = apply(abs_difference, 2, max)
+            )
+        }
+
+        # C. a helper that checks one run against Step 17 in every band and
+        #    every table value
+        fn_check_same_as_reference = function(speed_run, run_label){
+
+            # stop here if the run wrote nothing (the missing file is logged)
+            is_tif_written = fn_check_file(21, "gridmetrics", speed_run$path_tif, paste0(run_label, ": metrics raster"))
+            is_table_written = fn_check_file(21, "gridmetrics", speed_run$path_table, paste0(run_label, ": metrics table"))
+            if(!(is_tif_written & is_table_written)){
+                return(invisible(NULL))
+            }
+
+            # compare the raster band by band
+            rast_speed_run = terra::rast(speed_run$path_tif)
+            is_same_bands = identical(names(rast_speed_run), names(rast_gm_dsm_reference))
+            fn_check(21, "gridmetrics", paste0(run_label, ": same bands as the default run"), is_same_bands, terra::nlyr(rast_speed_run), terra::nlyr(rast_gm_dsm_reference))
+            if(is_same_bands){
+                dt_speed_changes = fn_band_changes(rast_speed_run, rast_gm_dsm_reference)
+                n_cells_changed_all = sum(dt_speed_changes$n_cells_changed)
+                fn_check(21, "gridmetrics", paste0(run_label, ": every band identical to the default run (4 threads)"), n_cells_changed_all == 0, n_cells_changed_all, "0 changed band values")
+            }
+
+            # compare the table value by value
+            dt_speed_table = data.table::fread(speed_run$path_table)
+            is_same_table = isTRUE(all.equal(dt_speed_table, dt_gm_dsm_reference, tolerance = 0))
+            fn_check(21, "gridmetrics", paste0(run_label, ": table identical to the default run"), is_same_table, if(is_same_table) "identical" else "differs", "identical")
+        }
+
+    # 3. run the NAIP3D surface on 1 and on 16 threads
+
+        # A. one thread
+        speed_run_threads_1 = fn_run_gm_surface(
+            path_dsm
+            , "threads_1"
+            , "gridmetrics /threads:1"
+            , "/threads:1"
+        )
+
+        # B. sixteen threads
+        speed_run_threads_16 = fn_run_gm_surface(
+            path_dsm
+            , "threads_16"
+            , "gridmetrics /threads:16"
+            , "/threads:16"
+        )
+
+    # Validation 3 (WARN). confirm the thread count does not change any output value
+        fn_check_same_as_reference(speed_run_threads_1, "/threads:1")
+        fn_check_same_as_reference(speed_run_threads_16, "/threads:16")
+
+    # 4. run a 200 x 200 m block of the surface, which needs only part of the ground model
+
+        # A. cut the block 100 m (five 20 m cells) in from the surface's
+        #    top-left corner, so its cells line up with Step 17's
+        rast_dsm_full = terra::rast(path_dsm)
+        block_xmin = terra::xmin(rast_dsm_full) + 100
+        block_ymax = terra::ymax(rast_dsm_full) - 100
+        ext_block = terra::ext(
+            block_xmin
+            , block_xmin + 200
+            , block_ymax - 200
+            , block_ymax
+        )
+        rast_dsm_block = terra::crop(rast_dsm_full, ext_block)
+        path_dsm_block = file.path(dir_gm_speed, "naip3d_dsm_block.tif")
+        terra::writeRaster(rast_dsm_block, path_dsm_block, overwrite = TRUE, datatype = "FLT4S")
+
+        # B. run gridmetrics on the block with the full ground model
+        speed_run_block = fn_run_gm_surface(path_dsm_block, "ground_block", "gridmetrics on a block of the surface")
+
+        # C. read the size of the ground block gridmetrics reports
+        #    ("Reading W x H of the ground raster's 500 x 500 cells")
+        lines_ground_window = grep("of the ground raster's", speed_run_block$console, fixed = TRUE, value = TRUE)
+        ground_window_reported = integer(0)
+        if(length(lines_ground_window) > 0){
+            numbers_ground_window = regmatches(lines_ground_window[1], gregexpr("[0-9]+", lines_ground_window[1]))[[1]]
+            ground_window_reported = as.integer(numbers_ground_window)
+        }
+
+        # D. work out the block the rule predicts: the grid's extent plus one
+        #    20 m cell on every side, in whole ground cells, plus two ground
+        #    cells on every side
+        r_dtm_res = terra::res(r_dtm_gh)
+        col_window_first = floor((block_xmin - cellsize_dsm - terra::xmin(r_dtm_gh)) / r_dtm_res[1]) - 2
+        col_window_end = floor((block_xmin + 200 + cellsize_dsm - terra::xmin(r_dtm_gh)) / r_dtm_res[1]) + 1 + 2
+        row_window_first = floor((terra::ymax(r_dtm_gh) - (block_ymax + cellsize_dsm)) / r_dtm_res[2]) - 2
+        row_window_end = floor((terra::ymax(r_dtm_gh) - (block_ymax - 200 - cellsize_dsm)) / r_dtm_res[2]) + 1 + 2
+        ground_window_expected = c(
+            col_window_end - col_window_first
+            , row_window_end - row_window_first
+            , terra::ncol(r_dtm_gh)
+            , terra::nrow(r_dtm_gh)
+        )
+
+        # E. save the block and the ground window, in map units, for the report's figure
+        dt_ground_window = data.table::data.table(
+            what = c("surface block", "ground cells read")
+            , xmin = c(block_xmin, terra::xmin(r_dtm_gh) + col_window_first * r_dtm_res[1])
+            , xmax = c(block_xmin + 200, terra::xmin(r_dtm_gh) + col_window_end * r_dtm_res[1])
+            , ymin = c(block_ymax - 200, terra::ymax(r_dtm_gh) - row_window_end * r_dtm_res[2])
+            , ymax = c(block_ymax, terra::ymax(r_dtm_gh) - row_window_first * r_dtm_res[2])
+        )
+        data.table::fwrite(dt_ground_window, file.path(dir_gm_speed, "ground_window.csv"))
+
+        # F. join the block's table to Step 17's cells with the same center,
+        #    both in cell order, keeping only the metric columns (Col and Row
+        #    count from each grid's own corner, so they differ)
+        is_block_table_written = fn_check_file(21, "gridmetrics", speed_run_block$path_table, "ground block: metrics table")
+        if(is_block_table_written){
+            dt_block_table = data.table::fread(speed_run_block$path_table)
+            dt_block_table[, cell_key := paste(round(X, 3), round(Y, 3))]
+            dt_reference_keyed = data.table::copy(dt_gm_dsm_reference)
+            dt_reference_keyed[, cell_key := paste(round(X, 3), round(Y, 3))]
+            dt_block_matched = dt_reference_keyed[cell_key %in% dt_block_table$cell_key]
+            data.table::setorder(dt_block_table, cell_key)
+            data.table::setorder(dt_block_matched, cell_key)
+            nms_metric_columns = setdiff(names(dt_block_table), c("Col", "Row", "cell_key"))
+        }
+
+    # Validation 4a (WARN). confirm gridmetrics reads the predicted block of the ground model, smaller than the whole raster
+        fn_check(21, "gridmetrics", "ground block: reported size matches the rule (W x H of the ground's columns x rows)", identical(ground_window_reported, as.integer(ground_window_expected)), paste(ground_window_reported, collapse = " "), paste(ground_window_expected, collapse = " "))
+        is_window_smaller = length(ground_window_reported) == 4 && prod(ground_window_reported[1:2]) < prod(ground_window_reported[3:4])
+        fn_check(21, "gridmetrics", "ground block: fewer ground cells read than the whole raster holds", is_window_smaller, prod(ground_window_reported[1:2]), paste0("< ", prod(ground_window_reported[3:4])))
+
+    # Validation 4b (WARN). confirm the block's metrics equal Step 17's in the same cells
+        if(is_block_table_written){
+            fn_check(21, "gridmetrics", "ground block: 100 cells, all found in the full run's grid", nrow(dt_block_table) == 100 & nrow(dt_block_matched) == 100, nrow(dt_block_matched), 100)
+            is_block_same = nrow(dt_block_table) == nrow(dt_block_matched) && isTRUE(all.equal(dt_block_table[, ..nms_metric_columns], dt_block_matched[, ..nms_metric_columns], tolerance = 0, check.attributes = FALSE))
+            fn_check(21, "gridmetrics", "ground block: every metric equals the full run in the same cells", is_block_same, if(is_block_same) "identical" else "differs", "identical")
+        }
+
+    # 5. read ZSTD and LERC copies of the surface
+
+        # A. write a lossless ZSTD copy (floating-point predictor) and a
+        #    lossy LERC copy that allows 1 cm of error per pixel
+        path_dsm_zstd = file.path(dir_gm_speed, "naip3d_dsm_zstd.tif")
+        path_dsm_lerc = file.path(dir_gm_speed, "naip3d_dsm_lerc.tif")
+        terra::writeRaster(
+            rast_dsm_full
+            , path_dsm_zstd
+            , overwrite = TRUE
+            , datatype = "FLT4S"
+            , gdal = c("COMPRESS=ZSTD", "PREDICTOR=3")
+        )
+        terra::writeRaster(
+            rast_dsm_full
+            , path_dsm_lerc
+            , overwrite = TRUE
+            , datatype = "FLT4S"
+            , gdal = c("COMPRESS=LERC", "MAX_Z_ERROR=0.01")
+        )
+
+        # B. measure each copy's file size and largest change to a pixel
+        values_dsm_full = terra::values(rast_dsm_full)[, 1]
+        values_dsm_zstd = terra::values(terra::rast(path_dsm_zstd))[, 1]
+        values_dsm_lerc = terra::values(terra::rast(path_dsm_lerc))[, 1]
+        dt_dsm_storage = data.table::data.table(
+            storage = c("original", "ZSTD, lossless", "LERC, 1 cm error")
+            , file_mb = file.size(c(path_dsm, path_dsm_zstd, path_dsm_lerc)) / 1e6
+            , max_pixel_change_m = c(
+                0
+                , max(abs(values_dsm_zstd - values_dsm_full), na.rm = TRUE)
+                , max(abs(values_dsm_lerc - values_dsm_full), na.rm = TRUE)
+            )
+        )
+        print(dt_dsm_storage)
+        data.table::fwrite(dt_dsm_storage, file.path(dir_gm_speed, "naip3d_dsm_storage.csv"))
+
+        # C. run gridmetrics on each copy
+        speed_run_zstd = fn_run_gm_surface(path_dsm_zstd, "zstd", "gridmetrics on a ZSTD copy")
+        speed_run_lerc = fn_run_gm_surface(path_dsm_lerc, "lerc", "gridmetrics on a LERC copy")
+
+        # D. count the changed cells in each band of the LERC run, and save them for the report
+        is_lerc_written = fn_check_file(21, "gridmetrics", speed_run_lerc$path_tif, "LERC copy: metrics raster")
+        if(is_lerc_written){
+            rast_gm_lerc = terra::rast(speed_run_lerc$path_tif)
+            dt_lerc_changes = fn_band_changes(rast_gm_lerc, rast_gm_dsm_reference)
+            data.table::fwrite(dt_lerc_changes, file.path(dir_gm_speed, "lerc_band_changes.csv"))
+        }
+
+    # Validation 5a (WARN). confirm the ZSTD copy holds the same pixels and gives Step 17's results
+        fn_check(21, "gridmetrics", "ZSTD copy: every pixel unchanged", identical(values_dsm_zstd, values_dsm_full), dt_dsm_storage$max_pixel_change_m[2], 0)
+        fn_check_same_as_reference(speed_run_zstd, "ZSTD copy")
+
+    # Validation 5b (WARN). confirm the LERC copy stays within its 1 cm limit and is smaller than the ZSTD copy
+        fn_check(21, "gridmetrics", "LERC copy: no pixel moves by more than 1 cm", dt_dsm_storage$max_pixel_change_m[3] <= 0.01, round(dt_dsm_storage$max_pixel_change_m[3], 5), "<= 0.01 m")
+        fn_check(21, "gridmetrics", "LERC copy: smaller file than the ZSTD copy", dt_dsm_storage$file_mb[3] < dt_dsm_storage$file_mb[2], round(dt_dsm_storage$file_mb[3], 2), paste0("< ", round(dt_dsm_storage$file_mb[2], 2), " MB"))
+
+    # Validation 5c (INSPECT). confirm which bands the LERC copy changes, and by how much
+        if(is_lerc_written){
+            print(dt_lerc_changes[n_cells_changed > 0][order(-n_cells_changed)])
+        }
+
+```
+
+# Step 22: Gather every check into one table
+
+This step collects every check from Steps 1-21, prints the failures, and
 saves the full log as a versioned CSV. The chart shows each tool's pass,
 warn, and fail counts at a glance. Each failed `hard` check is a candidate
 for a unit test in `FUSION2/tests/cpp` that reproduces it before the
