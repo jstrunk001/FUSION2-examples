@@ -1,4 +1,6 @@
 
+<img src="docs/assets/fusion2_logo.png" alt="FUSION2 Logo" width="130" align="right"/>
+
 # FUSION2-examples
 
 Example forestry lidar processing workflows and small sample datasets
@@ -12,7 +14,7 @@ tool's source history.
 
 ### Access FUSION2 built tools
 
-The most convenient way to get started is to download a pre-built toolset from the [FUSION2 GitHub Releases page](https://github.com/jstrunk001/FUSION2/releases). With minimal static profile and symbol stripping, each tool executable is compact (~8–15 MB each, ~120–150 MB total for all 13 tools combined), with zero external DLL dependencies.
+The most convenient way to get started is to download a pre-built toolset from the [FUSION2 GitHub Releases page](https://github.com/jstrunk001/FUSION2/releases). With minimal static profile and symbol stripping, each tool executable is compact (~8–15 MB each, ~120–150 MB total for all 15 tools combined), with zero external DLL dependencies.
 
 Built bundles are published as **GitHub Release assets**:
 - `build.ps1 -Publish` zips the current `bin/` contents, uploads the zip to a new GitHub Release tagged `tools-v<version>-<timestamp>`, and cleans up the previous release tag.
@@ -24,7 +26,9 @@ Built bundles are published as **GitHub Release assets**:
 1. Demonstrate FUSION2 command-line tools against real forestry lidar and
    inventory data. `R/analysis/005_example_all_tools.qmd` runs all 15
    tools on the example lidar tile, plus `gridmetrics` on surface rasters,
-   `gridmetrics` batch mode, and a three-stage `pipeline` chain, and
+   `gridmetrics` batch mode, a three-stage `pipeline` chain, and
+   `gridmetrics` on several threads, on part of a ground model, and on
+   ZSTD- and LERC-compressed rasters, and
    checks every output against an independent calculation in R, writing
    a pass/warn/fail log to `output/tables/all_tools_check_log.csv/`.
 2. Provide small, ready-to-run example datasets so a new user can validate
@@ -68,7 +72,9 @@ Built bundles are published as **GitHub Release assets**:
   NAIP-CHM/NTSG neural-net CHM), for the same site as one of the lidar
   DTM examples above. `R/analysis/005_example_all_tools.qmd` Step 17 runs
   `gridmetrics` on `naip3d_dsm.tif` (with that site's lidar DTM as the
-  ground) and on `meta_chm.tif`; `naip_chm.tif` is not used yet.
+  ground) and on `meta_chm.tif`, and Step 21 reruns `naip3d_dsm.tif` at
+  other thread counts, as a 200 x 200 m block, and as compressed copies;
+  `naip_chm.tif` is not used yet.
 - `data/confidential/` -- reserved for any true/exact plot coordinates,
   should they ever be needed; gitignored and blocked at commit time by
   `.git/hooks/pre-commit`. Not expected to be used in this repo.
