@@ -1,7 +1,6 @@
+# FUSION2-examples
 
 <a href="https://raw.githubusercontent.com/jstrunk001/FUSION2-examples/master/docs/assets/fusion2_logo.png" title="Open the full-size logo"><img src="docs/assets/fusion2_logo.png" alt="FUSION2 Logo" width="130" align="right"/></a>
-
-# FUSION2-examples
 
 Example forestry lidar processing workflows and small sample datasets
 demonstrating the [FUSION2](https://github.com/jstrunk001/FUSION2) toolset
