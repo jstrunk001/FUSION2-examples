@@ -1553,6 +1553,30 @@ if(fn_check_file(18, "gridmetrics", path_vrt_batch, "batch virtual raster")) {
   #9. map ht_max from the mosaic
   print(fn_plot_raster_map(r_batch, "ht_max", "gridmetrics batch mode: ht_max from the joined tiles"))
   }
+
+#10. run file-parallel mode without /tilesize (writes one global GeoTIFF directly)
+dir_gm_batch_direct = file.path(dir_run, "gridmetrics_batch_direct")
+res_gm_batch_direct = fn_run_tool(18, "gridmetrics", c(
+    dir_batch_in
+  , path_ground_dem
+  , paste0("/outdir:", dir_gm_batch_direct)
+  , "/threads:2"
+  , paste0("/cellsize:", cellsize_batch)
+  , "/strata:0.5,2,5,10,20"
+  , "/strataraster"
+  ), "gridmetrics batch, direct without /tilesize")
+path_direct_tif = file.path(dir_gm_batch_direct, "project_gridmetrics.tif")
+if(fn_check_file(18, "gridmetrics", path_direct_tif, "direct batch GeoTIFF") && exists("path_merged_batch") && file.exists(path_merged_batch)) {
+  r_direct = terra::rast(path_direct_tif)
+  r_merged = terra::rast(path_merged_batch)
+  fn_check(18, "gridmetrics", "direct batch GeoTIFF band names match /tilesize /merge", identical(names(r_direct), names(r_merged)), paste(head(names(r_direct), 3), collapse = ","), paste(head(names(r_merged), 3), collapse = ","))
+  v_direct = terra::values(r_direct)
+  v_merged = terra::values(r_merged)
+  na_match_direct = identical(is.na(v_direct), is.na(v_merged))
+  both_valid = !is.na(v_direct) & !is.na(v_merged)
+  max_diff_direct = if(any(both_valid)) max(abs(v_direct[both_valid] - v_merged[both_valid])) else 0
+  fn_check(18, "gridmetrics", "direct batch GeoTIFF matches /tilesize /merge across every band", na_match_direct && max_diff_direct == 0, paste0("max_diff=", max_diff_direct, ", na_match=", na_match_direct), "max_diff=0, na_match=TRUE")
+  }
 ```
 
 # Step 19: Build tree tops and crowns from one canopy model with `pipeline`
