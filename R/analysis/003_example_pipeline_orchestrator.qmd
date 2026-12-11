@@ -284,7 +284,7 @@ result_gridmetrics_batch = fn_run_cmd(
   , "Step 3: gridmetrics.exe batch mode (no pipeline.exe) -- full metric bundle, strata, and a merged CSV table"
   )
 
-#1. read the real elev_mean band directly from a per-tile GeoTIFF, not the
+#1. read the real ht_mean band directly from a per-tile GeoTIFF, not the
 #   mosaicked .vrt below -- GDAL's VRT mosaicking does not carry per-band
 #   descriptions through, so a band name lookup against the .vrt would
 #   silently fall back to whichever band happens to be first
@@ -292,7 +292,7 @@ path_gridmetrics_batch_tile = list.files(
     dir_gridmetrics_batch_out, pattern = "^tile_.*\\.tif$", full.names = TRUE
   )[1]
 if(!is.na(path_gridmetrics_batch_tile)){
-  print(fn_summarize_raster(path_gridmetrics_batch_tile, "elev_mean"))
+  print(fn_summarize_raster(path_gridmetrics_batch_tile, "ht_mean"))
 } else {
   cat("Step 3 did not produce a per-tile raster -- see console output above.\n")
   }
@@ -505,7 +505,7 @@ path_pc_gridmetrics_vrt = list.files(
     dir_pointcloud_out, pattern = "\\.vrt$", full.names = TRUE
   )[1]
 if(!is.na(path_pc_gridmetrics_vrt)){
-  print(fn_summarize_raster(path_pc_gridmetrics_vrt, "elev_mean"))
+  print(fn_summarize_raster(path_pc_gridmetrics_vrt, "ht_mean"))
 } else {
   cat("Step 9 did not produce a mosaicked gridmetrics .vrt -- see console output above.\n")
   }

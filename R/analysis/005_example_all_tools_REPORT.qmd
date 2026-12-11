@@ -1050,7 +1050,7 @@ fn_checks("gridmetrics", steps = 10)
 #1. choose six bands that summarize height, cover, density, and intensity
 r_gm = terra::rast(path_gm_tif)
 dt_gm_bands = data.table::data.table(
-    band  = c("elev_max", "elev_p95", "elev_stddev", "canopy_cover", "point_density", "int_mean")
+    band  = c("ht_max", "ht_p95", "ht_stddev", "canopy_cover", "point_density", "int_mean")
   , title = c("Maximum height", "95th percentile height", "Height standard deviation", "Canopy cover", "Point density", "Mean intensity")
   )
 dt_gm_bands = dt_gm_bands[band %in% names(r_gm)]
@@ -1103,7 +1103,7 @@ dt_cm_tile[ , Label := "whole tile"]
 dt_cm = data.table::rbindlist(list(dt_cm_tile, dt_cm_plots), fill = TRUE)
 
 #2. show the headline metrics
-nms_cm_show = intersect(c("Label", "TotalPoints", "CanopyPoints", "CanopyCoverPct", "elev_mean", "elev_p95", "elev_max"), names(dt_cm))
+nms_cm_show = intersect(c("Label", "TotalPoints", "CanopyPoints", "CanopyCoverPct", "ht_mean", "ht_p95", "ht_max"), names(dt_cm))
 knitr::kable(dt_cm[ , ..nms_cm_show], digits = 1, format.args = list(big.mark = ","))
 ```
 
@@ -1113,9 +1113,9 @@ knitr::kable(dt_cm[ , ..nms_cm_show], digits = 1, format.args = list(big.mark = 
 #| fig-height: 4.5
 
 #1. reshape the height percentiles to one row per area and percentile
-nms_pct = grep("^elev_p[0-9]{2}$", names(dt_cm), value = TRUE)
+nms_pct = grep("^ht_p[0-9]{2}$", names(dt_cm), value = TRUE)
 dt_pct = data.table::melt(dt_cm[ , c("Label", nms_pct), with = FALSE], id.vars = "Label", variable.name = "percentile", value.name = "height")
-dt_pct[ , percentile := as.numeric(sub("elev_p", "", percentile))]
+dt_pct[ , percentile := as.numeric(sub("ht_p", "", percentile))]
 dt_pct[ , Label := factor(Label, levels = c("whole tile", sort(unique(dt_cm_plots$Label))))]
 
 #2. draw the percentile curves
@@ -1539,12 +1539,12 @@ r_gm_naip = terra::rast(file.path(dir_run, "gridmetrics_dsm", "naip3d_dsm_gridme
 r_gm_meta = terra::rast(file.path(dir_run, "gridmetrics_dsm", "meta_chm_gridmetrics.tif"))
 x0_site = terra::xmin(r_gm_naip)
 y0_site = terra::ymin(r_gm_naip)
-r_p95_diff = r_gm_naip[["elev_p95"]] - r_gm_meta[["elev_p95"]]
+r_p95_diff = r_gm_naip[["ht_p95"]] - r_gm_meta[["ht_p95"]]
 
 #2. map both on one height scale, and the difference around zero
-lim_p95 = range(c(terra::values(r_gm_naip[["elev_p95"]]), terra::values(r_gm_meta[["elev_p95"]])), na.rm = TRUE)
-p_naip = fn_map(fn_df_raster(r_gm_naip, "elev_p95", x0_site, y0_site), "NAIP3D minus ground", "p95 (m)", limits = lim_p95)
-p_meta = fn_map(fn_df_raster(r_gm_meta, "elev_p95", x0_site, y0_site), "Meta CHM", "p95 (m)", limits = lim_p95)
+lim_p95 = range(c(terra::values(r_gm_naip[["ht_p95"]]), terra::values(r_gm_meta[["ht_p95"]])), na.rm = TRUE)
+p_naip = fn_map(fn_df_raster(r_gm_naip, "ht_p95", x0_site, y0_site), "NAIP3D minus ground", "p95 (m)", limits = lim_p95)
+p_meta = fn_map(fn_df_raster(r_gm_meta, "ht_p95", x0_site, y0_site), "Meta CHM", "p95 (m)", limits = lim_p95)
 p_diff = fn_map(fn_df_raster(r_p95_diff, 1, x0_site, y0_site), "NAIP3D minus Meta", "m", scale = "div")
 patchwork::wrap_plots(p_naip, p_meta, p_diff, ncol = 3) &
   ggplot2::theme(axis.text = ggplot2::element_blank(), axis.title = ggplot2::element_blank(), legend.position = "bottom")
@@ -1599,7 +1599,7 @@ fn_add_batch_seams = function(p){
   }
 
 #3. map both
-p_batch_max = fn_add_batch_seams(fn_map(fn_df_raster(r_gm_batch, "elev_max"), "Maximum height", "ft"))
+p_batch_max = fn_add_batch_seams(fn_map(fn_df_raster(r_gm_batch, "ht_max"), "Maximum height", "ft"))
 p_batch_n   = fn_add_batch_seams(fn_map(fn_df_raster(r_batch_returns), "Returns per cell", "returns"))
 patchwork::wrap_plots(p_batch_max, p_batch_n, ncol = 2) &
   ggplot2::theme(legend.position = "bottom")
@@ -1689,7 +1689,7 @@ allows each pixel to move by up to 1 cm, which changes some metrics.
 - `gridmetrics` reads only a small block of the ground model around the
   200 x 200 m block of the surface, not the whole ground raster.
 - The LERC copy is about half the size of the ZSTD copy, but most height
-  bands change. Percentiles move by up to tens of centimetres. `elev_mode`
+  bands change. Percentiles move by up to tens of centimetres. `ht_mode`
   moves by metres in some cells, and the above-mode cover bands by tens of
   percentage points: a pixel moved by under 1 cm can change which 0.5 m
   height bin holds the most pixels.
@@ -1749,9 +1749,9 @@ p_storage = ggplot2::ggplot(dt_storage, ggplot2::aes(x = file_mb, y = storage)) 
 
 #3. eight bands that show the range of effects, labelled with the largest
 #   change: heights in metres, cover in percentage points
-nms_lerc_bands = c("elev_mean", "elev_p50", "elev_p95", "elev_max", "elev_mode", "canopy_cover", "allabovemean", "allabovemode")
+nms_lerc_bands = c("ht_mean", "ht_p50", "ht_p95", "ht_max", "ht_mode", "canopy_cover", "allabovemean", "allabovemode")
 dt_lerc_top = dt_lerc_changes[band %in% nms_lerc_bands][order(-n_cells_changed)]
-dt_lerc_top[ , change_unit := data.table::fifelse(startsWith(band, "elev_"), "m", "% points")]
+dt_lerc_top[ , change_unit := data.table::fifelse(startsWith(band, "ht_"), "m", "% points")]
 dt_lerc_top[ , change_label := paste("up to", signif(max_change, 2), change_unit)]
 dt_lerc_top[ , band := factor(band, levels = rev(band))]
 p_lerc = ggplot2::ggplot(dt_lerc_top, ggplot2::aes(x = n_cells_changed, y = band)) +

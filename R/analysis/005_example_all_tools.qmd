@@ -912,10 +912,10 @@ if(fn_check_file(10, "gridmetrics", if(is.na(path_gm_tif)) file.path(dir_gm, "mi
   fn_check(10, "gridmetrics", "grid has the expected rows x columns for the tile", same_shape, paste(dim(r_gm)[1:2], collapse = "x"), paste(dim(r_ref_10)[1:2], collapse = "x"))
   if(same_shape) fn_check(10, "gridmetrics", "per-cell return counts match R", all(v_gm_total == v_ref_10), sum(v_gm_total != v_ref_10), "0 mismatched cells")
 
-  #6. apply the height ceiling to elev_max
-  v_gm_max = terra::values(r_gm[["elev_max"]])[ , 1]
+  #6. apply the height ceiling to ht_max
+  v_gm_max = terra::values(r_gm[["ht_max"]])[ , 1]
   n_gm_too_tall = sum(v_gm_max > height_limit, na.rm = TRUE)
-  fn_check(10, "gridmetrics", "no elev_max cell exceeds the tallest point above ground", n_gm_too_tall == 0, paste0(n_gm_too_tall, " cells; max ", round(max(v_gm_max, na.rm = TRUE), 2)), paste0("0 cells above ", round(height_limit, 2), " ft"))
+  fn_check(10, "gridmetrics", "no ht_max cell exceeds the tallest point above ground", n_gm_too_tall == 0, paste0(n_gm_too_tall, " cells; max ", round(max(v_gm_max, na.rm = TRUE), 2)), paste0("0 cells above ", round(height_limit, 2), " ft"))
 
   #7. check the CSV table agrees with the raster, cell by cell
   #  - the table is sorted by row then column to match raster cell order
@@ -924,14 +924,14 @@ if(fn_check_file(10, "gridmetrics", if(is.na(path_gm_tif)) file.path(dir_gm, "mi
     data.table::setorder(dt_gm, Row, Col)
     fn_check(10, "gridmetrics", "CSV table has one row per raster cell", nrow(dt_gm) == terra::ncell(r_gm), nrow(dt_gm), terra::ncell(r_gm))
     if(nrow(dt_gm) == terra::ncell(r_gm)) {
-      v_gm_mean = terra::values(r_gm[["elev_mean"]])[ , 1]
-      same_mean = all(abs(dt_gm$elev_mean - v_gm_mean) < 1e-3 | (is.na(dt_gm$elev_mean) & is.na(v_gm_mean)))
-      fn_check(10, "gridmetrics", "CSV elev_mean matches the raster band", same_mean, sum(!same_mean), "all cells equal")
+      v_gm_mean = terra::values(r_gm[["ht_mean"]])[ , 1]
+      same_mean = all(abs(dt_gm$ht_mean - v_gm_mean) < 1e-3 | (is.na(dt_gm$ht_mean) & is.na(v_gm_mean)))
+      fn_check(10, "gridmetrics", "CSV ht_mean matches the raster band", same_mean, sum(!same_mean), "all cells equal")
       }
     }
 
-  #8. map elev_max, outlining cells above the height ceiling
-  print(fn_plot_raster_map(r_gm, "elev_max", "gridmetrics elev_max (red = above the height ceiling)", highlight_above = height_limit))
+  #8. map ht_max, outlining cells above the height ceiling
+  print(fn_plot_raster_map(r_gm, "ht_max", "gridmetrics ht_max (red = above the height ceiling)", highlight_above = height_limit))
   }
 ```
 
@@ -951,7 +951,7 @@ if(fn_check_file(11, "cloudmetrics", path_cm_tile, "tile metrics CSV")) {
   dt_cm_tile = data.table::fread(path_cm_tile)
   print(dt_cm_tile[ , 1:12])
   fn_check(11, "cloudmetrics", "tile: total points matches the tile", dt_cm_tile$TotalPoints == n_points, dt_cm_tile$TotalPoints, n_points)
-  fn_check(11, "cloudmetrics", "tile: elev_max within the tallest point above ground", dt_cm_tile$elev_max <= height_limit, round(dt_cm_tile$elev_max, 2), paste0("<= ", round(height_limit, 2), " ft"))
+  fn_check(11, "cloudmetrics", "tile: ht_max within the tallest point above ground", dt_cm_tile$ht_max <= height_limit, round(dt_cm_tile$ht_max, 2), paste0("<= ", round(height_limit, 2), " ft"))
   n_canopy_expected = sum(height_above_fusion_ground > 2, na.rm = TRUE)
   fn_check(11, "cloudmetrics", "tile: canopy points (> 2 ft) match R (within 1%)", abs(dt_cm_tile$CanopyPoints - n_canopy_expected) <= max(3, 0.01 * n_canopy_expected), dt_cm_tile$CanopyPoints, n_canopy_expected)
   }
@@ -1358,23 +1358,23 @@ fn_check_surface_run = function(label, path_surface, path_tif, path_table, r_gro
   #  - per-cell pixel counts and height statistics against the reference
   dt_out = data.table::fread(path_table)
   dt_ref = fn_surface_reference(r_surface, r_ground)
-  dt_cmp = merge(dt_out[ , .(Row, Col, TotalReturns, elev_max, elev_mean)], dt_ref, by = c("Row", "Col"), all = TRUE)
+  dt_cmp = merge(dt_out[ , .(Row, Col, TotalReturns, ht_max, ht_mean)], dt_ref, by = c("Row", "Col"), all = TRUE)
   dt_cmp[is.na(n_ref), n_ref := 0L]
   n_count_off = sum(dt_cmp$TotalReturns != dt_cmp$n_ref, na.rm = TRUE) + sum(is.na(dt_cmp$TotalReturns))
   fn_check(17, "gridmetrics", paste0(label, ": per-cell pixel counts match R"), n_count_off == 0, n_count_off, "0 mismatched cells")
   dt_hgt = dt_cmp[!is.na(max_ref)]
-  diff_max  = abs(dt_hgt$elev_max - dt_hgt$max_ref)
-  diff_mean = abs(dt_hgt$elev_mean - dt_hgt$mean_ref)
-  fn_check(17, "gridmetrics", paste0(label, ": elev_max matches R in every cell (within ", tol, " m)"), all(diff_max < tol), round(max(diff_max), 4), paste0("< ", tol))
-  fn_check(17, "gridmetrics", paste0(label, ": elev_mean matches R in every cell (within ", tol, " m)"), all(diff_mean < tol), round(max(diff_mean), 4), paste0("< ", tol))
+  diff_max  = abs(dt_hgt$ht_max - dt_hgt$max_ref)
+  diff_mean = abs(dt_hgt$ht_mean - dt_hgt$mean_ref)
+  fn_check(17, "gridmetrics", paste0(label, ": ht_max matches R in every cell (within ", tol, " m)"), all(diff_max < tol), round(max(diff_max), 4), paste0("< ", tol))
+  fn_check(17, "gridmetrics", paste0(label, ": ht_mean matches R in every cell (within ", tol, " m)"), all(diff_mean < tol), round(max(diff_mean), 4), paste0("< ", tol))
 
   #  - scatter the tool's per-cell mean height (x) against R's (y)
   print(
-    ggplot2::ggplot(dt_hgt, ggplot2::aes(x = elev_mean, y = mean_ref)) +
+    ggplot2::ggplot(dt_hgt, ggplot2::aes(x = ht_mean, y = mean_ref)) +
       ggplot2::geom_abline(slope = 1, intercept = 0, colour = "grey50") +
       ggplot2::geom_point(alpha = 0.6, size = 1) +
       ggplot2::coord_fixed(ratio = 1) +
-      ggplot2::labs(title = paste0(label, ": mean height per 20 m cell"), x = "gridmetrics elev_mean (m)", y = "R reference (m)") +
+      ggplot2::labs(title = paste0(label, ": mean height per 20 m cell"), x = "gridmetrics ht_mean (m)", y = "R reference (m)") +
       ggplot2::theme_minimal(base_size = 11)
     )
   invisible(dt_cmp)
@@ -1519,19 +1519,19 @@ if(fn_check_file(18, "gridmetrics", path_vrt_batch, "batch virtual raster")) {
     }
 
   #6. check the positional ground DEM was applied
-  #  - with no ground subtracted, elev_max would hold raw elevations,
+  #  - with no ground subtracted, ht_max would hold raw elevations,
   #    far above the tallest point above ground
-  #  - per cell, elev_max should equal R's tallest height above the same
+  #  - per cell, ht_max should equal R's tallest height above the same
   #    DEM among points at or above /minht (2 ft)
-  v_batch_max = terra::values(r_batch[["elev_max"]])[ , 1]
+  v_batch_max = terra::values(r_batch[["ht_max"]])[ , 1]
   n_batch_too_tall = sum(v_batch_max > height_limit, na.rm = TRUE)
-  fn_check(18, "gridmetrics", "positional ground applied: no elev_max cell above the tallest point", n_batch_too_tall == 0, paste0(n_batch_too_tall, " cells; max ", round(max(v_batch_max, na.rm = TRUE), 2)), paste0("0 cells above ", round(height_limit, 2), " ft"))
+  fn_check(18, "gridmetrics", "positional ground applied: no ht_max cell above the tallest point", n_batch_too_tall == 0, paste0(n_batch_too_tall, " cells; max ", round(max(v_batch_max, na.rm = TRUE), 2)), paste0("0 cells above ", round(height_limit, 2), " ft"))
   keep_minht = !is.na(height_above_fusion_ground) & height_above_fusion_ground >= 2
   v_pts_minht = terra::vect(cbind(las$X[keep_minht], las$Y[keep_minht]), crs = crs_tile_wkt, atts = data.frame(h = height_above_fusion_ground[keep_minht]))
   v_ref_max = terra::values(terra::rasterize(v_pts_minht, r_ref_batch, field = "h", fun = max))[ , 1]
   keep_max = !is.na(v_ref_max) & !is.na(v_batch_max)
   diff_batch_max = abs(v_batch_max[keep_max] - v_ref_max[keep_max])
-  fn_check(18, "gridmetrics", "elev_max matches R's tallest height per cell (median under 0.1 ft)", stats::median(diff_batch_max) < 0.1, round(stats::median(diff_batch_max), 4), "< 0.1 ft")
+  fn_check(18, "gridmetrics", "ht_max matches R's tallest height per cell (median under 0.1 ft)", stats::median(diff_batch_max) < 0.1, round(stats::median(diff_batch_max), 4), "< 0.1 ft")
 
   #7. check the /strataraster bands are written in batch mode
   #  - six layers from five breaks; each cell's layer counts add up to its
@@ -1550,8 +1550,8 @@ if(fn_check_file(18, "gridmetrics", path_vrt_batch, "batch virtual raster")) {
     fn_check(18, "gridmetrics", "batch table's TotalReturns sum to the point count", sum(dt_gm_batch$TotalReturns) == n_points, sum(dt_gm_batch$TotalReturns), n_points)
     }
 
-  #9. map elev_max from the mosaic
-  print(fn_plot_raster_map(r_batch, "elev_max", "gridmetrics batch mode: elev_max from the joined tiles"))
+  #9. map ht_max from the mosaic
+  print(fn_plot_raster_map(r_batch, "ht_max", "gridmetrics batch mode: ht_max from the joined tiles"))
   }
 ```
 
@@ -1779,7 +1779,7 @@ if(fn_check_file(20, "cloudmetrics", path_cm_tile_m, "/zmult metrics CSV")) {
   dt_cm_tile_m = data.table::fread(path_cm_tile_m)
   fn_check(20, "cloudmetrics", "/zmult: total points unchanged", dt_cm_tile_m$TotalPoints == dt_cm_tile$TotalPoints, dt_cm_tile_m$TotalPoints, dt_cm_tile$TotalPoints)
   fn_check(20, "cloudmetrics", "/zmult: canopy points (above 2 ft = 0.6096 m) within 3 of the feet run", abs(dt_cm_tile_m$CanopyPoints - dt_cm_tile$CanopyPoints) <= 3, dt_cm_tile_m$CanopyPoints, dt_cm_tile$CanopyPoints)
-  fn_check(20, "cloudmetrics", "/zmult: elev_max is the feet value * 0.3048 (within 0.01 m)", abs(dt_cm_tile_m$elev_max - dt_cm_tile$elev_max * ft_to_m) < 0.01, round(dt_cm_tile_m$elev_max, 3), round(dt_cm_tile$elev_max * ft_to_m, 3))
+  fn_check(20, "cloudmetrics", "/zmult: ht_max is the feet value * 0.3048 (within 0.01 m)", abs(dt_cm_tile_m$ht_max - dt_cm_tile$ht_max * ft_to_m) < 0.01, round(dt_cm_tile_m$ht_max, 3), round(dt_cm_tile$ht_max * ft_to_m, 3))
   }
 
 #8. cloudmetrics: a meters ground DEM and meters output together
@@ -1796,7 +1796,7 @@ fn_run_tool(20, "cloudmetrics", c(
   ), "cloudmetrics /zmult_ground /zmult")
 if(fn_check_file(20, "cloudmetrics", path_cm_tile_gm, "/zmult_ground /zmult metrics CSV")) {
   dt_cm_tile_gm = data.table::fread(path_cm_tile_gm)
-  fn_check(20, "cloudmetrics", "/zmult_ground /zmult: elev_max equals the meters run (within 0.01 m)", abs(dt_cm_tile_gm$elev_max - dt_cm_tile_m$elev_max) < 0.01, round(dt_cm_tile_gm$elev_max, 3), round(dt_cm_tile_m$elev_max, 3))
+  fn_check(20, "cloudmetrics", "/zmult_ground /zmult: ht_max equals the meters run (within 0.01 m)", abs(dt_cm_tile_gm$ht_max - dt_cm_tile_m$ht_max) < 0.01, round(dt_cm_tile_gm$ht_max, 3), round(dt_cm_tile_m$ht_max, 3))
   }
 
 #9. gridmetrics: the Step 10 grid in meters
@@ -1818,14 +1818,14 @@ fn_run_tool(20, "gridmetrics", c(
 path_gm_tif_m = list.files(dir_gm_m, pattern = "_gridmetrics\\.tif$", full.names = TRUE)[1]
 if(fn_check_file(20, "gridmetrics", if(is.na(path_gm_tif_m)) file.path(dir_gm_m, "missing_gridmetrics.tif") else path_gm_tif_m, "/zmult metrics raster")) {
   r_gm_m = terra::rast(path_gm_tif_m)
-  v_gm_max_m = terra::values(r_gm_m[["elev_max"]])[ , 1]
+  v_gm_max_m = terra::values(r_gm_m[["ht_max"]])[ , 1]
   same_grid = terra::ncell(r_gm_m) == terra::ncell(r_gm)
   fn_check(20, "gridmetrics", "/zmult: same grid as the feet run", same_grid, terra::ncell(r_gm_m), terra::ncell(r_gm))
   #  - the feet run's heights moved by up to 1/32 ft (0.0095 m) and the
   #    meters run's by up to 0.01 m, so the two can differ by 0.0195 m
   if(same_grid) {
     diff_gm_max = max(abs(v_gm_max_m - v_gm_max * ft_to_m), na.rm = TRUE)
-    fn_check(20, "gridmetrics", "/zmult /zunits:m: elev_max in every cell is the feet value * 0.3048 (within the two rounding steps, 0.0196 m)", diff_gm_max < 0.0196, round(diff_gm_max, 5), "< 0.0196 m")
+    fn_check(20, "gridmetrics", "/zmult /zunits:m: ht_max in every cell is the feet value * 0.3048 (within the two rounding steps, 0.0196 m)", diff_gm_max < 0.0196, round(diff_gm_max, 5), "< 0.0196 m")
     }
   }
 ```

@@ -264,7 +264,7 @@ requested alongside that base bundle:
 - `/surfstats` adds `surface_area_ratio` and `roughness` bands, derived
   directly from the per-cell elevation grid `gridmetrics` already holds in
   memory -- no second raster read. `/surfstats-source:max` (the default,
-  named explicitly here) feeds it each cell's `elev_max`, appropriate
+  named explicitly here) feeds it each cell's `ht_max`, appropriate
   since this grid holds ground-normalized canopy heights, not raw ground
   elevations.
 - `/output-table:<path.csv>` writes that same full per-cell table as a CSV
@@ -388,7 +388,7 @@ cat(
 con_gridmetrics_sqlite = DBI::dbConnect(RSQLite::SQLite(), path_gridmetrics_sqlite)
 dt_gridmetrics_sqlite = data.table::setDT(DBI::dbReadTable(con_gridmetrics_sqlite, "grid"))
 DBI::dbDisconnect(con_gridmetrics_sqlite)
-print(dt_gridmetrics_sqlite[ , .(Col, Row, elev_mean, CanopyCover, stratum_02_mean, stratum_02_count)])
+print(dt_gridmetrics_sqlite[ , .(Col, Row, ht_mean, CanopyCover, stratum_02_mean, stratum_02_count)])
 ```
 
 # Step 5: Summarize the derived rasters and tables, and preview the canopy height model
@@ -412,15 +412,15 @@ neighbours are written as `/nodata`.
 dt_summary = data.table::rbindlist(list(
     fn_summarize_raster(path_ground_dem, "ground_elevation")
   , fn_summarize_raster(path_chm, "canopy_height")
-  , fn_summarize_raster(path_gridmetrics_raster, "elev_mean")
+  , fn_summarize_raster(path_gridmetrics_raster, "ht_mean")
   , fn_summarize_raster(path_gridmetrics_raster, "canopy_cover")
   , fn_summarize_raster(path_gridmetrics_raster, "point_density")
-  # elev_aad (average absolute deviation) and r1count (first-return count)
+  # ht_aad (average absolute deviation) and r1count (first-return count)
   # are part of gridmetrics' full elevation-statistic bundle and
   # per-return-number counts -- summarized here to confirm those bands
   # exist and carry real values, not just the handful of bands already
   # checked above
-  , fn_summarize_raster(path_gridmetrics_raster, "elev_aad")
+  , fn_summarize_raster(path_gridmetrics_raster, "ht_aad")
   , fn_summarize_raster(path_gridmetrics_raster, "r1count")
   # /strataraster and /surfstats bands from Step 3 -- confirms the
   # height-strata buckets and surface-roughness metrics landed in the
@@ -445,7 +445,7 @@ data.table::fwrite(dt_summary, path_summary_table)
 #   raster band and a CSV column, since /strata, /strataraster, and
 #   /output-table all draw from the same per-cell computation
 dt_gridmetrics_table = data.table::fread(path_gridmetrics_table)
-print(dt_gridmetrics_table[ , .(Col, Row, elev_mean, CanopyCover, stratum_02_mean, stratum_02_count)])
+print(dt_gridmetrics_table[ , .(Col, Row, ht_mean, CanopyCover, stratum_02_mean, stratum_02_count)])
 
 #4. build a quick preview plot of the canopy height model
 #  - FUSION2's GeoTIFFs carry the tile's coordinate system and extent, so
@@ -484,7 +484,7 @@ shell.exec(normalizePath(path_chm_preview))
 Like `gridmetrics` in Step 3, `/nodata:` and `/noheight:` are named
 explicitly below at their defaults: `/nodata:NA` would mark the whole
 output row `NA` if the clip had zero points at all, and `/noheight:0` marks
-the height-dependent columns (the `elev_*`/`int_*` statistic bundle, and
+the height-dependent columns (the `ht_*`/`int_*` statistic bundle, and
 each stratum bucket's mean/stddev/min/max) `0` if points exist but none
 clear `/minht:2.0` (or don't land in that bucket) -- neither condition
 applies to this particular clip (it has plenty of canopy returns), but the
